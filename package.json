@@ -8,6 +8,7 @@
     "check": "node --check app.js && node --check xlsx-export.js && node --check scripts/send-weekly-report.mjs && node scripts/test-weekly-report.mjs"
   },
   "dependencies": {
+    "date-holidays": "3.39.2",
     "exceljs": "^4.4.0",
     "nodemailer": "^7.0.10"
   }

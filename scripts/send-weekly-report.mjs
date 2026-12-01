@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import nodemailer from "nodemailer";
 import { pathToFileURL } from "node:url";
+import Holidays from "date-holidays";
 
 const ZONE = "Europe/Madrid";
 const DATABASE_URL = "https://partes-trabajo-erdella-default-rtdb.europe-west1.firebasedatabase.app";
@@ -33,6 +34,20 @@ export function previousCompleteWeek(todayIso) {
   const currentMonday = addDays(todayIso, -daysSinceMonday);
   return { start: addDays(currentMonday, -7), end: addDays(currentMonday, -1) };
 }
+export function monthlyWindow(todayIso, extra = "") {
+  const [year, month] = todayIso.split("-").map(Number);
+  const holidays = new Holidays("ES", "PV");
+  const excluded = new Set(extra.split(",").map(date => date.trim()));
+  const valid = [];
+  for (let day = 1; day <= 12 && valid.length < 2; day++) {
+    const iso = `${todayIso.slice(0, 7)}-${String(day).padStart(2, "0")}`;
+    const date = new Date(`${iso}T12:00:00Z`);
+    if (date.getUTCDay() !== 0 && !holidays.isHoliday(date) && !excluded.has(iso)) valid.push(iso);
+  }
+  if (valid.length < 2) throw new Error("No se pudo calcular el segundo día laborable.");
+  const end = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+  return { due: valid[1], start: `${end.slice(0, 7)}-01`, end };
+}
 function minutesBetween(start, end) {
   if (!start || !end) return "";
   const [sh, sm] = start.split(":").map(Number);
@@ -44,10 +59,10 @@ function minutesBetween(start, end) {
 function distance(service) {
   return Number(service.endKm || 0) - Number(service.startKm || 0);
 }
-export async function workbookBuffer(records) {
+export async function workbookBuffer(records, monthly = false) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Partes de trabajo Erdella";
-  const sheet = workbook.addWorksheet("Partes semanales", { views: [{ state: "frozen", ySplit: 1 }] });
+  const sheet = workbook.addWorksheet(monthly ? "Partes mensuales" : "Partes semanales", { views: [{ state: "frozen", ySplit: 1 }] });
   sheet.columns = [
     ["FECHA", "date", 13], ["TRABAJADOR", "worker", 34], ["LÍNEA", "line", 10],
     ["MATRÍCULA", "vehicle", 18], ["TIPO DE CAMIÓN", "vehicleType", 22], ["RUTA", "route", 34],
@@ -79,9 +94,15 @@ export async function workbookBuffer(records) {
 }
 
 async function main() {
+  const monthly = process.env.REPORT_PERIOD === "monthly";
+  const today = localIsoDate();
+  const period = monthly ? monthlyWindow(today, process.env.ADDITIONAL_HOLIDAYS) : previousCompleteWeek(today);
+  if (monthly && today !== period.due) {
+    console.log(`Hoy no es el día de envío mensual (${period.due}).`);
+    return;
+  }
   const required = ["FIREBASE_DATABASE_SECRET", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM", "MAIL_TO"];
   for (const name of required) if (!process.env[name]) throw new Error(`Falta el secreto ${name}.`);
-  const period = previousCompleteWeek(localIsoDate());
   const forced = process.env.FORCE_SEND === "true";
   const devices = await databaseRequest("sorayaDevices") || {};
   const transport = nodemailer.createTransport({
@@ -92,7 +113,7 @@ async function main() {
   await transport.verify();
   let sent = 0;
   for (const [uid, device] of Object.entries(devices)) {
-    const markerPath = `weeklyExports/${period.start}/${uid}`;
+    const markerPath = monthly ? `monthlyExportsSoraya/${period.start.slice(0, 7)}/${uid}` : `weeklyExports/${period.start}/${uid}`;
     if (!forced && await databaseRequest(markerPath)) continue;
     const records = Object.values(device.records || {})
       .filter(record => record.date >= period.start && record.date <= period.end)
@@ -101,17 +122,17 @@ async function main() {
     const workers = [...new Set(records.map(record => record.worker).filter(Boolean))];
     const deviceName = workers.join(", ") || device.metadata?.name || uid.slice(0, 8);
     const fileLabel = deviceName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 55);
-    const content = await workbookBuffer(records);
+    const content = await workbookBuffer(records, monthly);
     const info = await transport.sendMail({
       from: process.env.MAIL_FROM, to: process.env.MAIL_TO,
-      subject: `Partes semanales · ${deviceName} · ${period.start} a ${period.end}`,
+      subject: `Partes ${monthly ? "mensuales" : "semanales"} · ${deviceName} · ${period.start} a ${period.end}`,
       text: `Se adjunta el Excel enviado por el dispositivo de ${deviceName}, con sus partes entre ${period.start} y ${period.end}.\n\nPartes incluidos: ${records.length}.`,
       attachments: [{ filename: `partes_${fileLabel}_${period.start}_${period.end}.xlsx`, content }]
     });
     await databaseRequest(markerPath, "PUT", { sentAt: Date.now(), end: period.end, records: records.length, messageId: info.messageId || "" });
     sent++;
   }
-  console.log(`Informes enviados: ${sent}. Semana: ${period.start} a ${period.end}.`);
+  console.log(`Informes enviados: ${sent}. Periodo: ${period.start} a ${period.end}.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

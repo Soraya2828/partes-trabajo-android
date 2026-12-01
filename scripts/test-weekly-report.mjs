@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { previousCompleteWeek, workbookBuffer } from "./send-weekly-report.mjs";
+import { monthlyWindow, previousCompleteWeek, workbookBuffer } from "./send-weekly-report.mjs";
 
 assert.deepEqual(previousCompleteWeek("2026-11-16"), { start: "2026-11-09", end: "2026-11-15" });
 assert.deepEqual(previousCompleteWeek("2026-11-18"), { start: "2026-11-09", end: "2026-11-15" });
+assert.deepEqual(monthlyWindow("2026-12-02"), { due: "2026-12-02", start: "2026-11-01", end: "2026-11-30" });
+assert.equal(monthlyWindow("2026-11-03").due, "2026-11-03");
+assert.equal(monthlyWindow("2026-12-01", "2026-12-01").due, "2026-12-03");
 
 const records = [{
   id: "1", date: "2026-11-10", worker: "PRUEBA", vehicle: "Varios", route: "Varios trabajos",
@@ -19,4 +22,7 @@ const sheet = workbook.getWorksheet("Partes semanales");
 assert.equal(sheet.rowCount, 4);
 assert.equal(sheet.getCell("L2").value, 90);
 assert.equal(sheet.getCell("F4").value, "Vitoria");
-console.log("Informe semanal comprobado correctamente.");
+const monthly = new ExcelJS.Workbook();
+await monthly.xlsx.load(await workbookBuffer(records, true));
+assert.equal(monthly.getWorksheet("Partes mensuales").getCell("L2").value, 90);
+console.log("Informes semanal y mensual comprobados correctamente.");
