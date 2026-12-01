@@ -95,22 +95,35 @@ export async function workbookBuffer(records, monthly = false) {
 
 async function main() {
   const monthly = process.env.REPORT_PERIOD === "monthly";
+  const test = monthly && process.env.TEST_MAIL === "true";
   const today = localIsoDate();
   const period = monthly ? monthlyWindow(today, process.env.ADDITIONAL_HOLIDAYS) : previousCompleteWeek(today);
-  if (monthly && today !== period.due) {
+  if (monthly && !test && today !== period.due) {
     console.log(`Hoy no es el día de envío mensual (${period.due}).`);
     return;
   }
-  const required = ["FIREBASE_DATABASE_SECRET", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM", "MAIL_TO"];
+  const required = ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM", "MAIL_TO"];
+  if (!test) required.push("FIREBASE_DATABASE_SECRET");
   for (const name of required) if (!process.env[name]) throw new Error(`Falta el secreto ${name}.`);
   const forced = process.env.FORCE_SEND === "true";
-  const devices = await databaseRequest("sorayaDevices") || {};
   const transport = nodemailer.createTransport({
     host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 465),
     secure: Number(process.env.SMTP_PORT || 465) === 465,
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
   });
   await transport.verify();
+  if (test) {
+    const info = await transport.sendMail({
+      from: process.env.MAIL_FROM, to: process.env.MAIL_TO,
+      subject: "PRUEBA · Informe mensual de Soraya",
+      text: "Prueba de entrega. El Excel adjunto está vacío y no contiene datos reales.",
+      attachments: [{ filename: "PRUEBA_soraya.xlsx", content: await workbookBuffer([], true) }]
+    });
+    if (!info.accepted?.length) throw new Error("El servidor de correo no aceptó el mensaje de prueba.");
+    console.log("El servidor de correo aceptó el mensaje de prueba.");
+    return;
+  }
+  const devices = await databaseRequest("sorayaDevices") || {};
   let sent = 0;
   for (const [uid, device] of Object.entries(devices)) {
     const markerPath = monthly ? `monthlyExportsSoraya/${period.start.slice(0, 7)}/${uid}` : `weeklyExports/${period.start}/${uid}`;

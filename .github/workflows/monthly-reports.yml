@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "15 6 1-12 * *"
   workflow_dispatch:
+    inputs:
+      test_mail:
+        description: "Enviar un Excel ficticio para probar el correo"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -30,6 +36,7 @@ jobs:
         run: pnpm run send-weekly
         env:
           REPORT_PERIOD: monthly
+          TEST_MAIL: ${{ inputs.test_mail || 'false' }}
           FIREBASE_DATABASE_SECRET: ${{ secrets.FIREBASE_DATABASE_SECRET }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
